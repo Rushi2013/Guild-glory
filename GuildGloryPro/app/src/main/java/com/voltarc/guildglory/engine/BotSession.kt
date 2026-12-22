@@ -87,10 +87,12 @@ class BotSession(
         out.write(authPacket)
         val g = gen!!
 
+        // Guild join packet (IND)
         if (bot.guildId.isNotBlank()) {
             val gid = bot.guildId.toLongOrNull()
             if (gid != null) out.write(g.joinChannel(gid, guildCode, 1))
         }
+        // Lobby channel
         out.write(g.joinChannel(null, null, 5))
         out.flush()
         chatSocket = s
@@ -141,7 +143,7 @@ class BotSession(
 
     private suspend fun activityLoop() {
         while (running && online) {
-            delay(300_000)
+            delay(300_000) // 5 min cycle
             val g = gen ?: continue
             val s = chatSocket ?: continue
             try {

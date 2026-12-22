@@ -2,7 +2,6 @@ package com.voltarc.guildglory.engine
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,40 +33,48 @@ object FFAuth {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
+    // Create a brand-new guest account via JSON OAuth (this is what fixes 0 accounts)
     suspend fun createGuest(): GuestCred? = withContext(Dispatchers.IO) {
-        guestToken("", "").let { j ->
-            val uid = j?.optString("uid").orEmpty().ifEmpty { j?.optString("open_id").orEmpty() }
-            val pass = j?.optString("password").orEmpty()
-            if (uid.isNotEmpty() && pass.isNotEmpty()) return@withContext GuestCred(uid, pass)
-        }
-        val randUid = (1000000000L..9999999999L).random().toString()
-        val randPass = UUID.randomUUID().toString().replace("-", "").take(12)
-        guestToken(randUid, randPass)?.let { j ->
-            val uid = j.optString("uid").ifEmpty { randUid }
-            val pass = j.optString("password").ifEmpty { randPass }
-            GuestCred(uid, pass)
-        }
+        val uid = (1000000000L..9999999999L).random().toString()
+        val password = UUID.randomUUID().toString().replace("-", "").take(12)
+
+        val json = oauthToken(uid, password) ?: return@withContext null
+        val realUid = json.optString("uid").ifEmpty { uid }
+        val realPass = json.optString("password").ifEmpty { password }
+        if (realUid.isNotEmpty() && realPass.isNotEmpty()) GuestCred(realUid, realPass) else null
     }
 
-    private fun guestToken(uid: String, password: String): JSONObject? {
-        val form = FormBody.Builder()
-            .add("uid", uid).add("password", password)
-            .add("response_type", "token").add("client_type", "2")
-            .add("client_id", "100067").add("client_secret", GloryConfig.CLIENT_SECRET)
-            .build()
-        val urls = listOf(
-            "https://auth.garena.com/oauth/guest/token/grant",
-            "https://100067.connect.garena.com/oauth/guest/token/grant"
-        )
+    private fun oauthToken(uid: String, password: String): JSONObject? {
+        val payload = JSONObject().apply {
+            put("client_id", GloryConfig.CLIENT_ID)
+            put("client_secret", GloryConfig.CLIENT_SECRET)
+            put("client_type", 2)
+            put("password", password)
+            put("response_type", "token")
+            put("uid", uid.toLongOrNull() ?: 0L)
+        }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+
+        val urls = listOf(GloryConfig.OAUTH_URL, GloryConfig.OAUTH_FALLBACK_URL)
         for (url in urls) {
-            val req = Request.Builder().url(url)
-                .header("User-Agent", "Mozilla/5.0 (Android 9; Mobile; rv:91.0) Gecko/91.0 Firefox/91.0")
-                .post(form).build()
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "GarenaMSDK/4.0.19P10(I2404 ;Android 15;en;US;)")
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json; charset=utf-8")
+                .post(payload)
+                .build()
             try {
                 client.newCall(req).execute().use { r ->
-                    if (r.isSuccessful) {
-                        val j = JSONObject(r.body?.string().orEmpty())
-                        if (j.optString("access_token").isNotEmpty()) return j
+                    if (!r.isSuccessful) return@use
+                    val root = JSONObject(r.body?.string().orEmpty())
+                    val data = root.optJSONObject("data") ?: root
+                    if (data.has("error")) return@use
+                    val token = data.optString("access_token")
+                    if (token.isNotEmpty() && token != "0") {
+                        // keep original uid/password for later
+                        data.put("uid", uid)
+                        data.put("password", password)
+                        return data
                     }
                 }
             } catch (_: Exception) {}
@@ -76,74 +83,71 @@ object FFAuth {
     }
 
     suspend fun createSession(uid: String, password: String): AuthSession? = withContext(Dispatchers.IO) {
-        val j = guestToken(uid, password) ?: return@withContext null
-        val token = j.optString("access_token")
-        val openId = j.optString("open_id")
+        val json = oauthToken(uid, password) ?: return@withContext null
+        val token = json.optString("access_token")
+        val openId = json.optString("open_id")
         if (token.isEmpty() || openId.isEmpty()) return@withContext null
         val auth = GuestAuth(token, openId)
-        val base = GloryConfig.LOGIN_HOST_IND
-        val lr = majorLogin(base, auth) ?: return@withContext null
+        val lr = majorLogin(GloryConfig.LOGIN_HOST_IND, auth) ?: return@withContext null
         val ld = getLoginData(lr.baseUrl, auth, lr) ?: return@withContext null
         AuthSession(auth, lr, ld)
     }
 
-    private fun deviceFields(auth: GuestAuth, accessToken: String): MutableMap<Int, Any?> =
-        mutableMapOf(
-            3 to "2026-12-22 10:00:00", 4 to "free fire", 5 to 1,
-            7 to GloryConfig.CLIENT_VERSION,
-            8 to "Android OS 12 / API-31 (SP1A.210812.016/V13.0.8.0.SJHCNXM)",
-            9 to "Handheld", 11 to "WIFI", 12 to 1666, 13 to 750, 14 to "440",
-            15 to "ARM64 FP ASIMD AES | 2600 | 8", 16 to 5479,
-            17 to "Mali-G57 MC5", 18 to "OpenGL ES 3.2",
-            19 to "Google|" + UUID.randomUUID(), 20 to "127.0.0.1",
-            21 to "en", 22 to auth.openId, 23 to "4", 24 to "Handheld",
-            25 to "SM-G998B", 29 to accessToken, 30 to 1, 42 to "WIFI",
-            57 to "7428b253defc164018c604a1ebbfebdf",
-            60 to 48520, 61 to 28119, 62 to 4498, 64 to 28263, 65 to 48520,
-            66 to 28263, 73 to 2, 76 to 1, 78 to 3, 79 to 2, 81 to "64",
-            83 to "2019120270", 86 to "OpenGLES2", 87 to 255, 88 to 4,
-            90 to "Dia Chi", 91 to "22", 92 to 4275, 93 to "android",
-            95 to 111207, 96 to "{\"cur_rate\":null,\"support_etc2\":false}",
-            97 to 1, 98 to 1, 99 to "4", 100 to "4"
-        )
-
+    // MajorLogin using protobuf LoginReq fields
     private fun majorLogin(baseUrl: String, auth: GuestAuth): LoginResult? {
-        val body = FFCrypto.encrypt(FFProto.encode(deviceFields(auth, auth.accessToken)))
-            .toRequestBody("application/x-www-form-urlencoded".toMediaType())
+        val loginReq = mapOf(
+            1 to auth.openId,
+            2 to "4",
+            3 to auth.accessToken,
+            4 to "4"
+        )
+        val plain = FFProto.encode(loginReq)
+        val encrypted = FFCrypto.encryptWithKeyIv(plain, GloryConfig.MAIN_KEY, GloryConfig.MAIN_IV)
+        val body = encrypted.toRequestBody("application/octet-stream".toMediaType())
+
         val req = Request.Builder()
             .url(baseUrl.trimEnd('/') + "/MajorLogin")
-            .header("User-Agent", "UnityPlayer/2022.3.47f1(UnityWebRequest/1.0,libcurl/8.5.0- DEV)")
+            .header("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 15; I2404 Build/AP3A.240905.015.A2_V000L1)")
             .header("X-GA", "v1 1")
-            .header("X-Unity-Version", "2022.3.47f1")
+            .header("X-Unity-Version", "2018.4.11f1")
             .header("ReleaseVersion", GloryConfig.RELEASE_VERSION)
-            .post(body).build()
+            .post(body)
+            .build()
+
         return try {
             client.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
-                val m = FFProto.decode(r.body?.bytes() ?: return null, rawFields = setOf(22, 23))
+                val bytes = r.body?.bytes() ?: return null
+                val m = FFProto.decode(bytes, rawFields = setOf(22, 23))
                 val accountId = (m[1] as? Long) ?: return null
-                val server = (m[3] as? String).orEmpty()
-                val token = (m[8] as? String) ?: return null
-                val base = (m[10] as? String)?.ifEmpty { baseUrl } ?: baseUrl
+                val token = (m[8] as? String) ?: (m[3] as? String) ?: return null
+                val lockRegion = (m[5] as? String).orEmpty().ifEmpty { "IND" }
+                val serverUrl = (m[10] as? String)?.ifEmpty { baseUrl } ?: baseUrl
                 val loginTime = (m[21] as? Long)?.toInt() ?: 0
-                val key = (m[22] as? ByteArray) ?: FFCrypto.KEY
-                val iv = (m[23] as? ByteArray) ?: FFCrypto.IV
-                LoginResult(accountId, server, token, base, loginTime, key, iv)
+                val key = (m[22] as? ByteArray) ?: GloryConfig.MAIN_KEY
+                val iv = (m[23] as? ByteArray) ?: GloryConfig.MAIN_IV
+                LoginResult(accountId, lockRegion, token, serverUrl, loginTime, key, iv)
             }
-        } catch (_: Exception) { null }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun getLoginData(baseUrl: String, auth: GuestAuth, lr: LoginResult): LoginData? {
         val body = FFCrypto.encryptWithKeyIv(
-            FFProto.encode(deviceFields(auth, auth.accessToken)), lr.key, lr.iv
-        ).toRequestBody("application/x-www-form-urlencoded".toMediaType())
+            FFProto.encode(mapOf(1 to auth.openId, 2 to "4", 3 to auth.accessToken)),
+            lr.key, lr.iv
+        ).toRequestBody("application/octet-stream".toMediaType())
+
         val req = Request.Builder()
             .url(baseUrl.trimEnd('/') + "/GetLoginData")
             .header("Authorization", "Bearer ${lr.loginToken}")
-            .header("User-Agent", "UnityPlayer/2022.3.47f1(UnityWebRequest/1.0,libcurl/8.5.0- DEV)")
+            .header("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 12; SM-G998B Build/SP1A.210812.016)")
             .header("X-GA", "v1 1")
             .header("ReleaseVersion", GloryConfig.RELEASE_VERSION)
-            .post(body).build()
+            .post(body)
+            .build()
+
         return try {
             client.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -165,7 +169,9 @@ object FFAuth {
                     chat = chat, online = online, regionMap = regionMap
                 )
             }
-        } catch (_: Exception) { null }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun parseAddr(s: String): ServerAddress {

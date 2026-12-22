@@ -15,8 +15,7 @@ object GuildApi {
     suspend fun guildGlory(clanId: String): Int = withContext(Dispatchers.IO) {
         val urls = listOf(
             "https://freefireinfo-api.vercel.app/guild?guild_id=$clanId",
-            "https://ff-api.vercel.app/guild?uid=$clanId",
-            "https://api.freefireinfo.xyz/guild?guild_id=$clanId"
+            "https://ff-api.vercel.app/guild?uid=$clanId"
         )
         for (u in urls) {
             try {
@@ -31,20 +30,4 @@ object GuildApi {
         }
         0
     }
-
-    suspend fun changeNickname(uid: String, jwt: String, nickname: String): Boolean =
-        withContext(Dispatchers.IO) {
-            val urls = listOf(
-                "https://freefireinfo-api.vercel.app/change-name?uid=$uid&name=$nickname&jwt=$jwt",
-                "https://ff-api.vercel.app/update-name?uid=$uid&nickname=$nickname&jwt=$jwt"
-            )
-            for (u in urls) {
-                try {
-                    client.newCall(Request.Builder().url(u).get().build()).execute().use { r ->
-                        if (r.isSuccessful) return@withContext true
-                    }
-                } catch (_: Exception) {}
-            }
-            false
-        }
 }

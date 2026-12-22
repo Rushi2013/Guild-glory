@@ -92,9 +92,6 @@ class GloryEngine(context: Context) {
                     val cred = FFAuth.createGuest() ?: return@repeat
                     val sess = FFAuth.createSession(cred.uid, cred.password) ?: return@repeat
                     val nick = makeBotName(store.load().size + i)
-                    runCatching {
-                        GuildApi.changeNickname(cred.uid, sess.loginResult.loginToken, nick)
-                    }
                     val bot = SavedBot(
                         uid = cred.uid, password = cred.password, guildId = guild,
                         nickname = nick, level = 1

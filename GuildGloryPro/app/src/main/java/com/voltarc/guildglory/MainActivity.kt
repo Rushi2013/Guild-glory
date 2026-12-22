@@ -109,6 +109,8 @@ private fun GuildGloryScreen(
     s: UiState, onGuild: (String) -> Unit, onAuto: (Boolean) -> Unit,
     onGenerate: (Int) -> Unit, onStart: () -> Unit, onStop: () -> Unit, onOverlay: () -> Unit
 ) {
+    var showBotDialog by remember { mutableStateOf(false) }
+
     Column(
         Modifier.fillMaxSize().background(Bg)
             .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
@@ -145,7 +147,7 @@ private fun GuildGloryScreen(
 
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GenerateButton(onGenerate, Modifier.weight(1f))
+            GenerateButton(onClick = { showBotDialog = true }, modifier = Modifier.weight(1f))
             StopButton(onStop, Modifier.weight(1f))
         }
 
@@ -170,6 +172,37 @@ private fun GuildGloryScreen(
             }
         }
         Spacer(Modifier.height(28.dp))
+    }
+
+    // Bot count selection dialog (4 / 8 / 16)
+    if (showBotDialog) {
+        AlertDialog(
+            onDismissRequest = { showBotDialog = false },
+            title = { Text("Select Bots / Teams") },
+            text = {
+                Column {
+                    listOf(
+                        Triple("4 Bots", "1 Team", 4),
+                        Triple("8 Bots", "2 Teams", 8),
+                        Triple("16 Bots", "4 Teams", 16)
+                    ).forEach { (label, sub, count) ->
+                        TextButton(
+                            onClick = {
+                                showBotDialog = false
+                                onGenerate(count)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column {
+                                Text(label, fontWeight = FontWeight.Bold)
+                                Text(sub, fontSize = 11.sp, color = Muted)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {}
+        )
     }
 }
 
@@ -308,23 +341,14 @@ private fun StartEngineButton(s: UiState, onStart: () -> Unit) {
 }
 
 @Composable
-private fun GenerateButton(onGenerate: (Int) -> Unit, modifier: Modifier = Modifier) {
-    var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Card)
-            .clickable { open = true }.padding(horizontal = 12.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center) {
-            Icon(Icons.Rounded.AutoAwesome, null, tint = Blue, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Generate Accounts", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Blue)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            listOf(4, 8, 16).forEach { n ->
-                DropdownMenuItem(text = { Text("$n Bots · ${n / 4} Teams") },
-                    onClick = { open = false; onGenerate(n) })
-            }
-        }
+private fun GenerateButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.clip(RoundedCornerShape(24.dp)).background(Card)
+        .clickable { onClick() }.padding(horizontal = 12.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center) {
+        Icon(Icons.Rounded.AutoAwesome, null, tint = Blue, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Generate Accounts", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Blue)
     }
 }
 
